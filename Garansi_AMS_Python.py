@@ -839,23 +839,30 @@ if is_loaded:
       st.divider()
 
       
-    # --- DOUGHNUT CHART STATUS SCOREBOARD + BAR CHART MATERIAL (SEJAJAR) ---
+# --- DOUGHNUT CHART STATUS SCOREBOARD + BAR CHART MATERIAL (SEJAJAR) ---
       st.markdown("### 📊 Ringkasan Status Pengiriman & Material Terkirim")
-      col_v1, col_v2 = st.columns([1, 2])
+      col_v1, col_v2 = st.columns([1, 1.65], gap="large")
 
       with col_v1:
         df_status_donut = pd.DataFrame({
-            "Status": ["MSS Done Send", "MSS Need Send", "KSO Done Send"],
+            "Status": [
+                "MSS Done Send",
+                "MSS Need Send",
+                "KSO Done Send",
+                "Reject",
+            ],
             "Jumlah": [
                 int(mss_done_send_cnt),
                 int(mss_need_send_cnt),
                 int(total_kso_done),
+                int(mss_sent_rejected_cnt),
             ],
         })
         donut_colors = {
             "MSS Done Send": "#E15759",
-            "MSS Need Send": "#F28E2B",
+            "MSS Need Send": "#4E79A7",
             "KSO Done Send": "#59A14F",
+            "Reject": "#F28E2B",
         }
 
         fig_donut = px.pie(
@@ -865,13 +872,25 @@ if is_loaded:
             hole=0.58,
             color="Status",
             color_discrete_map=donut_colors,
+            category_orders={
+                "Status": [
+                    "MSS Done Send",
+                    "MSS Need Send",
+                    "KSO Done Send",
+                    "Reject",
+                ]
+            },
             title="<b>Proporsi Status Scoreboard</b>",
         )
         fig_donut.update_traces(
             textinfo="value+percent",
             textposition="inside",
+            insidetextorientation="horizontal",
             marker=dict(line=dict(color="#FFFFFF", width=2)),
-            hovertemplate="<b>%{label}</b><br>Jumlah: %{value}<br>Persentase: %{percent}<extra></extra>",
+            hovertemplate=(
+                "<b>%{label}</b><br>Jumlah: %{value}<br>Persentase:"
+                " %{percent}<extra></extra>"
+            ),
         )
         fig_donut.update_layout(
             template="plotly_white",
@@ -880,57 +899,80 @@ if is_loaded:
             showlegend=True,
             legend=dict(
                 orientation="h",
-                yanchor="bottom",
-                y=-0.2,
+                yanchor="top",
+                y=-0.12,
                 xanchor="center",
                 x=0.5,
             ),
-            margin=dict(t=45, b=55, l=15, r=15),
-            height=380,
+            margin=dict(t=45, b=70, l=15, r=15),
+            height=430,
         )
         st.plotly_chart(
             fig_donut,
             use_container_width=True,
-            key="donut_status_scoreboard_v1",
+            key="donut_status_scoreboard_v2",
         )
 
       with col_v2:
         if not df_mss_done.empty and "Material" in df_mss_done.columns:
           df_mat_sent = (
-              df_mss_done.groupby(
-                  df_mss_done["Material"].astype(str).str.strip(),
-                  as_index=False,
+              df_mss_done.assign(
+                  Material_Norm=(
+                      df_mss_done["Material"]
+                      .astype(str)
+                      .str.strip()
+                      .str.upper()
+                  )
               )
+              .groupby("Material_Norm", as_index=False)
               .agg(
                   Total_Qty=("_qty_num", "sum"),
                   Jumlah_Item=("Material", "count"),
               )
+              .rename(columns={"Material_Norm": "Material"})
               .sort_values("Total_Qty", ascending=False)
+          )
+
+          max_qty_mat = (
+              float(df_mat_sent["Total_Qty"].max())
+              if not df_mat_sent.empty
+              else 1.0
           )
 
           fig_mat_kso = px.bar(
               df_mat_sent,
-              x="Material",
-              y="Total_Qty",
+              x="Total_Qty",
+              y="Material",
+              orientation="h",
               text="Total_Qty",
               hover_data=["Jumlah_Item"],
               title="<b>Total Qty Material Terkirim (MSS -> KSO)</b>",
               color="Total_Qty",
               color_continuous_scale="Tealgrn",
           )
-          fig_mat_kso.update_traces(textposition="outside")
+          fig_mat_kso.update_traces(
+              textposition="outside",
+              cliponaxis=False,
+          )
           fig_mat_kso.update_layout(
               template="plotly_white",
               paper_bgcolor="white",
               plot_bgcolor="white",
-              xaxis=dict(tickangle=-30),
-              margin=dict(t=45, b=75, l=20, r=20),
-              height=380,
+              coloraxis_showscale=False,
+              yaxis=dict(autorange="reversed", title=None),
+              xaxis=dict(
+                  title="Total Qty",
+                  range=[0, max_qty_mat * 1.15],
+                  showgrid=True,
+                  gridcolor="#ECEFF1",
+              ),
+              margin=dict(t=45, b=35, l=10, r=45),
+              height=max(390, 32 * len(df_mat_sent)),
           )
           st.plotly_chart(
               fig_mat_kso,
               use_container_width=True,
-              key="chart_mat_mss_kso_v1",
+              key="chart_mat_mss_kso_v2",
           )
         else:
           st.info("Belum ada data material terkirim MSS ke KSO untuk dibuatkan chart.")
@@ -953,6 +995,8 @@ if is_loaded:
               use_container_width=True,
               hide_index=True,
           )
+
+      st.divider()
 
       # --- PETA SEBARAN LOKASI ---
       if (
