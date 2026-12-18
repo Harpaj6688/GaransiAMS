@@ -893,7 +893,7 @@ if is_loaded:
           )
       st.divider()
 
-      # --- BAR CHART VERTIKAL MATERIAL TERKIRIM DARI MSS KE KSO ---
+      # --- BAR CHART VERTIKAL MATERIAL TERKIRIM DARI MSS KE KSO (TUNGGAL) ---
       st.markdown("### 📊 Material Terkirim dari MSS ke KSO (Quantity & Jenis)")
       if not df_mss_done.empty and "Material" in df_mss_done.columns:
         df_mat_sent = (
@@ -924,63 +924,9 @@ if is_loaded:
             margin=dict(t=45, b=80, l=20, r=20),
             height=440,
         )
-        st.plotly_chart(fig_mat_kso, use_container_width=True)
-
-        with st.expander("📋 Rincian Material Terkirim (MSS -> KSO)"):
-          st.dataframe(df_mat_sent, use_container_width=True, hide_index=True)
-      else:
-        st.info("Belum ada data material terkirim MSS ke KSO untuk dibuatkan chart.")
-
-      if not df_mss_sent_rejected.empty:
-        with st.expander(
-            f"⚠️ Detail Item Sudah Dikirim MSS tapi di-Reject ({mss_sent_rejected_cnt})"
-        ):
-          cols_rej = [
-              c
-              for c in exact_columns + status_cols_reject
-              if c in df_mss_sent_rejected.columns
-          ]
-          st.dataframe(
-              df_mss_sent_rejected[list(dict.fromkeys(cols_rej))],
-              use_container_width=True,
-              hide_index=True,
-          )
-      st.divider()
-
-      # --- BAR CHART MATERIAL TERKIRIM DARI MSS KE KSO ---
-      st.markdown("### 📊 Material Terkirim dari MSS ke KSO (Quantity & Jenis)")
-      if not df_mss_done.empty and "Material" in df_mss_done.columns:
-        df_mat_sent = (
-            df_mss_done.groupby(
-                df_mss_done["Material"].astype(str).str.strip(), as_index=False
-            )
-            .agg(
-                Total_Qty=("_qty_num", "sum"),
-                Jumlah_Item=("Material", "count"),
-            )
-            .sort_values("Total_Qty", ascending=False)
+        st.plotly_chart(
+            fig_mat_kso, use_container_width=True, key="chart_mat_mss_kso_v1"
         )
-        df_mat_sent.rename(columns={"Material": "Material"}, inplace=True)
-
-        fig_mat_kso = px.bar(
-            df_mat_sent,
-            x="Total_Qty",
-            y="Material",
-            orientation="h",
-            text="Total_Qty",
-            hover_data=["Jumlah_Item"],
-            title="<b>Total Qty Material Terkirim (MSS -> KSO)</b>",
-            color="Total_Qty",
-            color_continuous_scale="Tealgrn",
-        )
-        fig_mat_kso.update_traces(textposition="outside")
-        fig_mat_kso.update_layout(
-            template="plotly_white",
-            yaxis=dict(autorange="reversed"),
-            margin=dict(t=45, b=20, l=20, r=20),
-            height=max(320, 32 * len(df_mat_sent.head(15))),
-        )
-        st.plotly_chart(fig_mat_kso, use_container_width=True)
 
         with st.expander("📋 Rincian Material Terkirim (MSS -> KSO)"):
           st.dataframe(df_mat_sent, use_container_width=True, hide_index=True)
@@ -1045,30 +991,10 @@ if is_loaded:
                           "backgroundColor": "#1E293B",
                       },
                   },
-              )
+              ),
+              key="map_pengiriman_manual_v1",
           )
           st.divider()
-
-      exact_columns = [
-          "Pre Approval Cert#",
-          "Site Id",
-          "Sitename",
-          "Provinsi",
-          "Kota/Kab",
-          "Material",
-          "Quantity",
-          "Current Phase",
-          "Pre Approval Status",
-          "Request Status",
-          "Perbaikan Assets Status",
-          "MSS Need Send?",
-          "KSO Need Send?",
-          "Date Pengiriman MSS",
-          "Status Pengiriman MSS",
-          "Resi Pengiriman",
-          "Date Pengiriman KSO",
-          "Status Pengiriman KSO / On hand MSS",
-      ]
 
       def get_unique_valid_cols(df, base_cols, aging_col_name):
         available = [c for c in base_cols if c in df.columns]
@@ -1107,6 +1033,7 @@ if is_loaded:
             "🔍 Filter Status Pengiriman MSS:",
             options=["Semua Status"] + available_mss_statuses,
             index=0,
+            key="filter_status_mss_v1",
         )
 
         if selected_mss_status != "Semua Status":
@@ -1137,7 +1064,7 @@ if is_loaded:
               return "background-color: #FFEB9C; color: #9C6500;"
             else:
               return "background-color: #C6EFCE; color: #006100;"
-          except:
+          except Exception:
             return ""
 
         styled_mss_df = df_display_mss.style.map(
@@ -1153,30 +1080,43 @@ if is_loaded:
 
       st.divider()
 
-      st.markdown("### 🚛 Detail Barang Pengganti dari KSO")
+      st.markdown("### 🚛 Detail Pengiriman KSO ke MSS (Barang Pengganti)")
       if not df_kso_done.empty:
-        df_kso_done = df_kso_done.sort_values(
-            by=["Aging_KSO_Days"], ascending=False
+        df_kso_display = df_kso_done.copy()
+        aging_kso_src = (
+            df_kso_display["Aging_KSO_Days"]
+            if "Aging_KSO_Days" in df_kso_display.columns
+            else df_kso_display.get("Aging_Created_Days", 0)
         )
-        df_kso_done = df_kso_done.rename(
-            columns={"Aging_KSO_Days": "Aging Days"}
+        df_kso_display["Aging Days"] = (
+            pd.to_numeric(aging_kso_src, errors="coerce").fillna(0).astype(int)
         )
-        df_kso_done["Aging Days"] = (
-            df_kso_done["Aging Days"].fillna(0).astype(int)
+        df_kso_display = df_kso_display.sort_values(
+            by=["Aging Days"], ascending=False
         )
 
         cols_kso = get_unique_valid_cols(
-            df_kso_done, exact_columns, "Aging Days"
+            df_kso_display, exact_columns, "Aging Days"
         )
-        st.dataframe(
-            df_kso_done[cols_kso], use_container_width=True, hide_index=True
+        styled_kso_df = (
+            df_kso_display[cols_kso]
+            .style.map(
+                highlight_aging,
+                subset=(
+                    ["Aging Days"]
+                    if "Aging Days" in df_kso_display[cols_kso].columns
+                    else []
+                ),
+            )
+            .format({"Aging Days": "{:.0f}"})
         )
+        st.dataframe(styled_kso_df, use_container_width=True, hide_index=True)
       else:
         st.info("Belum ada barang pengganti yang dikirim oleh KSO.")
 
     else:
       st.warning("Sheet 'Manual' kosong atau tidak ditemukan.")
-
+      
   # =========================================================================
   # --- TAB 3: EXECUTIVE SUMMARY ---
   # =========================================================================
