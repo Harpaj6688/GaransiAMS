@@ -10,6 +10,47 @@ from datetime import datetime
 st.set_page_config(
     page_title="Dashboard Tracking Garansi AMS", page_icon="📦", layout="wide"
 )
+# --- CSS SCOREBOARD CARD (BERLAKU UNTUK SEMUA TAB) ---
+st.markdown(
+    """
+    <style>
+    /* Kotak Card untuk semua st.metric */
+    div[data-testid="stMetric"] {
+        background-color: #FFFFFF;
+        border: 1px solid #E2E8F0;
+        border-radius: 12px;
+        padding: 16px 18px;
+        box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05);
+        height: 100%;
+        min-height: 120px;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        transition: all 0.2s ease-in-out;
+    }
+
+    /* Efek hover halus */
+    div[data-testid="stMetric"]:hover {
+        border-color: #94A3B8;
+        box-shadow: 0 4px 12px rgba(15, 23, 42, 0.10);
+        transform: translateY(-2px);
+    }
+
+    /* Rapihin label & angka di dalam kotak */
+    div[data-testid="stMetricLabel"] {
+        font-size: 0.90rem;
+        font-weight: 600;
+        color: #475569;
+    }
+    div[data-testid="stMetricValue"] {
+        font-size: 2rem;
+        font-weight: 700;
+        color: #0F172A;
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
 
 st.title("📦 Dashboard Tracking & Monitoring Garansi AMS")
 st.markdown(
