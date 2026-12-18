@@ -821,7 +821,7 @@ if is_loaded:
             label="📦 Qty MSS -> KSO",
             value=qty_mss_to_kso,
         )
-        
+
       with mc4:
         st.metric(
             label="🏢 KSO Done Send",
@@ -839,45 +839,105 @@ if is_loaded:
       st.divider()
 
       
-      # --- BAR CHART VERTIKAL MATERIAL TERKIRIM DARI MSS KE KSO (TUNGGAL) ---
-      st.markdown("### 📊 Material Terkirim dari MSS ke KSO (Quantity & Jenis)")
-      if not df_mss_done.empty and "Material" in df_mss_done.columns:
-        df_mat_sent = (
-            df_mss_done.groupby(
-                df_mss_done["Material"].astype(str).str.strip(), as_index=False
-            )
-            .agg(
-                Total_Qty=("_qty_num", "sum"),
-                Jumlah_Item=("Material", "count"),
-            )
-            .sort_values("Total_Qty", ascending=False)
-        )
+    # --- DOUGHNUT CHART STATUS SCOREBOARD + BAR CHART MATERIAL (SEJAJAR) ---
+      st.markdown("### 📊 Ringkasan Status Pengiriman & Material Terkirim")
+      col_v1, col_v2 = st.columns([1, 2])
 
-        fig_mat_kso = px.bar(
-            df_mat_sent,
-            x="Material",
-            y="Total_Qty",
-            text="Total_Qty",
-            hover_data=["Jumlah_Item"],
-            title="<b>Total Qty Material Terkirim (MSS -> KSO)</b>",
-            color="Total_Qty",
-            color_continuous_scale="Tealgrn",
+      with col_v1:
+        df_status_donut = pd.DataFrame({
+            "Status": ["MSS Done Send", "MSS Need Send", "KSO Done Send"],
+            "Jumlah": [
+                int(mss_done_send_cnt),
+                int(mss_need_send_cnt),
+                int(total_kso_done),
+            ],
+        })
+        donut_colors = {
+            "MSS Done Send": "#E15759",
+            "MSS Need Send": "#F28E2B",
+            "KSO Done Send": "#59A14F",
+        }
+
+        fig_donut = px.pie(
+            df_status_donut,
+            names="Status",
+            values="Jumlah",
+            hole=0.58,
+            color="Status",
+            color_discrete_map=donut_colors,
+            title="<b>Proporsi Status Scoreboard</b>",
         )
-        fig_mat_kso.update_traces(textposition="outside")
-        fig_mat_kso.update_layout(
+        fig_donut.update_traces(
+            textinfo="value+percent",
+            textposition="inside",
+            marker=dict(line=dict(color="#FFFFFF", width=2)),
+            hovertemplate="<b>%{label}</b><br>Jumlah: %{value}<br>Persentase: %{percent}<extra></extra>",
+        )
+        fig_donut.update_layout(
             template="plotly_white",
-            xaxis=dict(tickangle=-30),
-            margin=dict(t=45, b=80, l=20, r=20),
-            height=440,
+            paper_bgcolor="white",
+            plot_bgcolor="white",
+            showlegend=True,
+            legend=dict(
+                orientation="h",
+                yanchor="bottom",
+                y=-0.2,
+                xanchor="center",
+                x=0.5,
+            ),
+            margin=dict(t=45, b=55, l=15, r=15),
+            height=380,
         )
         st.plotly_chart(
-            fig_mat_kso, use_container_width=True, key="chart_mat_mss_kso_v1"
+            fig_donut,
+            use_container_width=True,
+            key="donut_status_scoreboard_v1",
         )
 
+      with col_v2:
+        if not df_mss_done.empty and "Material" in df_mss_done.columns:
+          df_mat_sent = (
+              df_mss_done.groupby(
+                  df_mss_done["Material"].astype(str).str.strip(),
+                  as_index=False,
+              )
+              .agg(
+                  Total_Qty=("_qty_num", "sum"),
+                  Jumlah_Item=("Material", "count"),
+              )
+              .sort_values("Total_Qty", ascending=False)
+          )
+
+          fig_mat_kso = px.bar(
+              df_mat_sent,
+              x="Material",
+              y="Total_Qty",
+              text="Total_Qty",
+              hover_data=["Jumlah_Item"],
+              title="<b>Total Qty Material Terkirim (MSS -> KSO)</b>",
+              color="Total_Qty",
+              color_continuous_scale="Tealgrn",
+          )
+          fig_mat_kso.update_traces(textposition="outside")
+          fig_mat_kso.update_layout(
+              template="plotly_white",
+              paper_bgcolor="white",
+              plot_bgcolor="white",
+              xaxis=dict(tickangle=-30),
+              margin=dict(t=45, b=75, l=20, r=20),
+              height=380,
+          )
+          st.plotly_chart(
+              fig_mat_kso,
+              use_container_width=True,
+              key="chart_mat_mss_kso_v1",
+          )
+        else:
+          st.info("Belum ada data material terkirim MSS ke KSO untuk dibuatkan chart.")
+
+      if not df_mss_done.empty and "Material" in df_mss_done.columns:
         with st.expander("📋 Rincian Material Terkirim (MSS -> KSO)"):
           st.dataframe(df_mat_sent, use_container_width=True, hide_index=True)
-      else:
-        st.info("Belum ada data material terkirim MSS ke KSO untuk dibuatkan chart.")
 
       if not df_mss_sent_rejected.empty:
         with st.expander(
@@ -893,8 +953,6 @@ if is_loaded:
               use_container_width=True,
               hide_index=True,
           )
-
-      st.divider()
 
       # --- PETA SEBARAN LOKASI ---
       if (
