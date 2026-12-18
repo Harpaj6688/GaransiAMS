@@ -820,9 +820,8 @@ if is_loaded:
         st.metric(
             label="📦 Qty MSS -> KSO",
             value=qty_mss_to_kso,
-            delta=f"{mss_done_send_cnt} Item",
-            delta_color="off",
         )
+        
       with mc4:
         st.metric(
             label="🏢 KSO Done Send",
@@ -839,60 +838,7 @@ if is_loaded:
 
       st.divider()
 
-      # --- BAR CHART VERTIKAL MATERIAL TERKIRIM DARI MSS KE KSO ---
-      st.markdown("### 📊 Material Terkirim dari MSS ke KSO (Quantity & Jenis)")
-      if not df_mss_done.empty and "Material" in df_mss_done.columns:
-        df_mat_sent = (
-            df_mss_done.groupby(
-                df_mss_done["Material"].astype(str).str.strip(), as_index=False
-            )
-            .agg(
-                Total_Qty=("_qty_num", "sum"),
-                Jumlah_Item=("Material", "count"),
-            )
-            .sort_values("Total_Qty", ascending=False)
-        )
-
-        fig_mat_kso = px.bar(
-            df_mat_sent,
-            x="Material",
-            y="Total_Qty",
-            text="Total_Qty",
-            hover_data=["Jumlah_Item"],
-            title="<b>Total Qty Material Terkirim (MSS -> KSO)</b>",
-            color="Total_Qty",
-            color_continuous_scale="Tealgrn",
-        )
-        fig_mat_kso.update_traces(textposition="outside")
-        fig_mat_kso.update_layout(
-            template="plotly_white",
-            xaxis=dict(tickangle=-30),
-            margin=dict(t=45, b=80, l=20, r=20),
-            height=440,
-        )
-        st.plotly_chart(fig_mat_kso, use_container_width=True)
-
-        with st.expander("📋 Rincian Material Terkirim (MSS -> KSO)"):
-          st.dataframe(df_mat_sent, use_container_width=True, hide_index=True)
-      else:
-        st.info("Belum ada data material terkirim MSS ke KSO untuk dibuatkan chart.")
-
-      if not df_mss_sent_rejected.empty:
-        with st.expander(
-            f"⚠️ Detail Item Sudah Dikirim MSS tapi di-Reject ({mss_sent_rejected_cnt})"
-        ):
-          cols_rej = [
-              c
-              for c in exact_columns + status_cols_reject
-              if c in df_mss_sent_rejected.columns
-          ]
-          st.dataframe(
-              df_mss_sent_rejected[list(dict.fromkeys(cols_rej))],
-              use_container_width=True,
-              hide_index=True,
-          )
-      st.divider()
-
+      
       # --- BAR CHART VERTIKAL MATERIAL TERKIRIM DARI MSS KE KSO (TUNGGAL) ---
       st.markdown("### 📊 Material Terkirim dari MSS ke KSO (Quantity & Jenis)")
       if not df_mss_done.empty and "Material" in df_mss_done.columns:
@@ -1116,7 +1062,7 @@ if is_loaded:
 
     else:
       st.warning("Sheet 'Manual' kosong atau tidak ditemukan.")
-      
+
   # =========================================================================
   # --- TAB 3: EXECUTIVE SUMMARY ---
   # =========================================================================
