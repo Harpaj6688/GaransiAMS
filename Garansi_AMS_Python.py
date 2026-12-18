@@ -1,10 +1,10 @@
+from datetime import datetime
 import io
 import numpy as np
 import pandas as pd
 import plotly.express as px
 import pydeck as pdk
 import streamlit as st
-from datetime import datetime
 
 # Konfigurasi Halaman Streamlit
 st.set_page_config(
@@ -44,8 +44,37 @@ def load_data_from_path(file_path):
     )
 
     return df_claim, df_manual, df_engpar, True
-  except Exception as e:
+  except Exception:
     return pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), False
+
+
+def get_col_ci(df, candidates):
+  col_map = {c.lower().strip(): c for c in df.columns}
+  for cand in candidates:
+    key = cand.lower().strip()
+    if key in col_map:
+      return col_map[key]
+  return None
+
+
+def highlight_aging(val):
+  try:
+    val_int = int(val)
+    if val_int > 30:
+      return "background-color: #FFC7CE; color: #9C0006; font-weight: bold"
+    elif 15 <= val_int <= 30:
+      return "background-color: #FFEB9C; color: #9C6500;"
+    else:
+      return "background-color: #C6EFCE; color: #006100;"
+  except Exception:
+    return ""
+
+
+def get_unique_valid_cols(df, base_cols, aging_col_name):
+  available = [c for c in base_cols if c in df.columns]
+  if aging_col_name in df.columns and aging_col_name not in available:
+    available.append(aging_col_name)
+  return list(dict.fromkeys(available))
 
 
 # Memuat data secara otomatis dari file Excel
@@ -54,7 +83,6 @@ df_claim, df_manual, df_engpar, is_loaded = load_data_from_path(EXCEL_FILE_PATH)
 if is_loaded:
   st.success("✅ Data garansi berhasil dimuat otomatis dari repository!")
 
-  # Preprocessing Tanggal & Koordinat untuk Manual & Engpar
   today = pd.to_datetime(datetime.today().date())
 
   # --- AMBIL TANGGAL CREATED DARI SHEET CLAIM & MERGE KE MANUAL ---
@@ -79,12 +107,9 @@ if is_loaded:
       df_claim_temp = df_claim[[join_key, claim_date_col]].drop_duplicates(
           subset=[join_key]
       )
-
-      # PARSING TANGGAL SERVER (Format DD-MM-YYYY dengan dayfirst=True)
       df_claim_temp["Date_Created_dt"] = pd.to_datetime(
           df_claim_temp[claim_date_col], dayfirst=True, errors="coerce"
       )
-
       df_manual = df_manual.merge(
           df_claim_temp[[join_key, "Date_Created_dt"]],
           on=join_key,
@@ -115,7 +140,6 @@ if is_loaded:
     else:
       df_manual["Aging_KSO_Days"] = np.nan
 
-    # Merge Koordinat jika ada di Sheet Engpar
     if not df_engpar.empty and "Site Id" in df_manual.columns:
       lat_col = [c for c in df_engpar.columns if "lat" in c.lower()]
       lon_col = [
@@ -136,7 +160,6 @@ if is_loaded:
             inplace=True,
         )
 
-  # --- TAB NAVIGASI UTAMA (Hanya 3 Tab Fungsional) ---
   tab1, tab2, tab3 = st.tabs([
       "📊 Dashboard Approval (Claim)",
       "🚚 Dashboard Pengiriman (Manual)",
@@ -185,22 +208,22 @@ if is_loaded:
       m4.metric("Canceled", int(canceled_cnt))
 
       st.divider()
-
       st.markdown(
           "### 📈 Grafik Analisis Berdasarkan Provinsi (Treemap) & Top Material"
       )
       col_c1, col_c2 = st.columns(2)
 
       with col_c1:
-        join_key_chart = None
-        for key in ["Pre Approval Cert#", "Site Id", "Cert#"]:
-          if (
-              not df_manual.empty
-              and key in df_claim.columns
-              and key in df_manual.columns
-          ):
-            join_key_chart = key
-            break
+        join_key_chart = next(
+            (
+                k
+                for k in ["Pre Approval Cert#", "Site Id", "Cert#"]
+                if not df_manual.empty
+                and k in df_claim.columns
+                and k in df_manual.columns
+            ),
+            None,
+        )
 
         if not df_manual.empty and join_key_chart:
           manual_ref_cols = [join_key_chart]
@@ -220,7 +243,6 @@ if is_loaded:
               ),
               None,
           )
-
           if prov_col_found:
             manual_ref_cols.append(prov_col_found)
           if scope_col_found:
@@ -234,23 +256,9 @@ if is_loaded:
                 on=join_key_chart,
                 how="left",
             )
-
             if not scope_col_found:
-              scope_col_found = next(
-                  (
-                      c
-                      for c in [
-                          "Scope",
-                          "Kategori Scope",
-                          "Scope Pekerjaan",
-                      ]
-                      if c in df_chart_merged.columns
-                  ),
-                  None,
-              )
-              if not scope_col_found:
-                df_chart_merged["Scope_Default"] = "General Scope"
-                scope_col_found = "Scope_Default"
+              df_chart_merged["Scope_Default"] = "General Scope"
+              scope_col_found = "Scope_Default"
 
             if status_col in df_chart_merged.columns:
               is_cancel_or_reject = (
@@ -270,7 +278,6 @@ if is_loaded:
                 ),
                 None,
             )
-
             if qty_col:
               df_chart_merged[qty_col] = pd.to_numeric(
                   df_chart_merged[qty_col], errors="coerce"
@@ -296,7 +303,6 @@ if is_loaded:
             df_grouped_prov = df_grouped_prov.rename(
                 columns={prov_col_found: "Provinsi", scope_col_found: "Scope"}
             )
-
             prov_summary = (
                 df_grouped_prov.groupby("Provinsi")
                 .agg(
@@ -305,13 +311,14 @@ if is_loaded:
                 )
                 .reset_index()
             )
-
-            prov_name_mapping = {}
-            for _, row in prov_summary.iterrows():
-              p_raw = row["Provinsi"]
-              p_formatted = f"{str(p_raw).upper()} | {int(row['Total_Tiket'])} Tiket, {int(row['Total_Mat'])} Material"
-              prov_name_mapping[p_raw] = p_formatted
-
+            prov_name_mapping = {
+                row["Provinsi"]: (
+                    f"{str(row['Provinsi']).upper()} |"
+                    f" {int(row['Total_Tiket'])} Tiket,"
+                    f" {int(row['Total_Mat'])} Material"
+                )
+                for _, row in prov_summary.iterrows()
+            }
             df_grouped_prov["Provinsi_Label"] = df_grouped_prov["Provinsi"].map(
                 prov_name_mapping
             )
@@ -327,7 +334,6 @@ if is_loaded:
                 "Tower": "#4B9CD3",
                 "REJECTED / CANCELED": "#E15759",
             }
-
             fig_treemap = px.treemap(
                 df_grouped_prov,
                 path=["Provinsi_Label", "Scope"],
@@ -337,30 +343,24 @@ if is_loaded:
                 title="<b>Distribusi Tiket per Provinsi & Scope (Treemap)</b>",
                 custom_data=["Jumlah_Tiket", "Total_Material"],
             )
-
             fig_treemap.update_traces(
                 textinfo="label+value",
                 texttemplate=(
                     "<b>%{label}</b><br>%{customdata[0]} Tiket | %{customdata[1]}"
                     " Mat"
                 ),
-                hovertemplate=(
-                    "<b>Provinsi / Scope:</b> %{label}<br><b>Jumlah Tiket:</b>"
-                    " %{customdata[0]} Tiket<br><b>Total Material:</b>"
-                    " %{customdata[1]} Material"
-                ),
                 marker=dict(line=dict(width=1.5, color="white")),
             )
-
             fig_treemap.update_layout(
                 template="plotly_white",
-                paper_bgcolor="white",
-                plot_bgcolor="white",
                 margin=dict(t=40, b=20, l=10, r=10),
                 height=480,
             )
-
-            st.plotly_chart(fig_treemap, use_container_width=True)
+            st.plotly_chart(
+                fig_treemap,
+                use_container_width=True,
+                key="treemap_prov_scope",
+            )
           else:
             st.info("Kolom 'Provinsi' tidak ditemukan di dalam Sheet Manual.")
         else:
@@ -391,11 +391,13 @@ if is_loaded:
               yaxis=dict(autorange="reversed"),
               margin=dict(t=40, b=20, l=20, r=20),
           )
-          st.plotly_chart(fig_bar_claim, use_container_width=True)
+          st.plotly_chart(
+              fig_bar_claim,
+              use_container_width=True,
+              key="bar_top_material_claim",
+          )
 
       st.divider()
-
-      # Matriks Breakdown Mandiri per Fase
       st.markdown(
           "### 📋 Status Breakdown by Phase (Matriks Monitoring Approval)"
       )
@@ -417,10 +419,6 @@ if is_loaded:
             == "PERBAIKAN_ASSET"
         ]
 
-        total_pa = len(df_pa)
-        total_req = len(df_req)
-        total_pbp = len(df_pbp)
-
         def get_count(sub_df, col_name, keyword):
           if col_name not in sub_df.columns:
             return 0
@@ -433,21 +431,21 @@ if is_loaded:
               .sum()
           )
 
-        pa_status_col = "Pre Approval Status"
-        req_status_col = "Request Status"
-        pbp_status_col = "Perbaikan Assets Status"
+        total_pa, total_req, total_pbp = len(df_pa), len(df_req), len(df_pbp)
+        pa_status_col, req_status_col, pbp_status_col = (
+            "Pre Approval Status",
+            "Request Status",
+            "Perbaikan Assets Status",
+        )
 
         pa_mss = get_count(df_pa, pa_status_col, "mss pending")
         pa_kso = get_count(df_pa, pa_status_col, "kso pending")
         pa_pmo = get_count(df_pa, pa_status_col, "pmo pending")
         pa_cancel = get_count(df_pa, pa_status_col, "cancel")
         pa_rej = get_count(df_pa, pa_status_col, "reject")
-        pa_app = (
-            max(0, total_pa - (pa_mss + pa_kso + pa_pmo + pa_cancel + pa_rej))
-            if get_count(df_pa, pa_status_col, "approve") == 0
-            else get_count(df_pa, pa_status_col, "approve")
+        pa_app = max(
+            0, total_pa - (pa_mss + pa_kso + pa_pmo + pa_cancel + pa_rej)
         )
-
         pa_data = [
             {"Status / PIC": "Pre Approval (Total)", "Jumlah": total_pa},
             {"Status / PIC": "MSS Pending", "Jumlah": pa_mss},
@@ -464,23 +462,18 @@ if is_loaded:
         req_pmo = get_count(df_req, req_status_col, "pmo pending")
         req_cancel = get_count(df_req, req_status_col, "cancel")
         req_rej = get_count(df_req, req_status_col, "reject")
-        req_app = (
-            max(
-                0,
-                total_req
-                - (
-                    req_mss_form
-                    + req_mss_app
-                    + req_kso
-                    + req_pmo
-                    + req_cancel
-                    + req_rej
-                ),
-            )
-            if get_count(df_req, req_status_col, "approve") == 0
-            else get_count(df_req, req_status_col, "approve")
+        req_app = max(
+            0,
+            total_req
+            - (
+                req_mss_form
+                + req_mss_app
+                + req_kso
+                + req_pmo
+                + req_cancel
+                + req_rej
+            ),
         )
-
         req_data = [
             {"Status / PIC": "Request Garansi (Total)", "Jumlah": total_req},
             {"Status / PIC": "MSS Pending Form", "Jumlah": req_mss_form},
@@ -501,26 +494,21 @@ if is_loaded:
         pbp_bakti_ppk = get_count(df_pbp, pbp_status_col, "bakti ppk pending")
         pbp_cancel = get_count(df_pbp, pbp_status_col, "cancel")
         pbp_rej = get_count(df_pbp, pbp_status_col, "reject")
-        pbp_app = (
-            max(
-                0,
-                total_pbp
-                - (
-                    pbp_mss_form
-                    + pbp_mss_app
-                    + pbp_kso
-                    + pbp_pmo
-                    + pbp_pmo_head
-                    + pbp_bakti_head
-                    + pbp_bakti_ppk
-                    + pbp_cancel
-                    + pbp_rej
-                ),
-            )
-            if get_count(df_pbp, pbp_status_col, "approve") == 0
-            else get_count(df_pbp, pbp_status_col, "approve")
+        pbp_app = max(
+            0,
+            total_pbp
+            - (
+                pbp_mss_form
+                + pbp_mss_app
+                + pbp_kso
+                + pbp_pmo
+                + pbp_pmo_head
+                + pbp_bakti_head
+                + pbp_bakti_ppk
+                + pbp_cancel
+                + pbp_rej
+            ),
         )
-
         pbp_data = [
             {"Status / PIC": "Perbaikan Asset (Total)", "Jumlah": total_pbp},
             {"Status / PIC": "MSS Pending Form", "Jumlah": pbp_mss_form},
@@ -551,13 +539,10 @@ if is_loaded:
           st.dataframe(
               pd.DataFrame(pbp_data), use_container_width=True, hide_index=True
           )
-
       else:
         st.info("Kolom 'Current Phase' tidak terdeteksi.")
 
       st.divider()
-
-      # Drill-down & Pencarian
       st.markdown("### 🔍 Drill-Down & Pencarian Detail Data")
       col_f1, col_f2, col_f3 = st.columns(3)
       list_phases = (
@@ -615,7 +600,7 @@ if is_loaded:
         ]:
           if sc in df_claim.columns:
             dynamic_statuses.extend(df_claim[sc].dropna().unique().tolist())
-        dynamic_statuses = sorted(list(set([str(x) for x in dynamic_statuses])))
+        dynamic_statuses = sorted(list({str(x) for x in dynamic_statuses}))
 
       with col_f2:
         selected_sub_status = st.selectbox(
@@ -632,7 +617,6 @@ if is_loaded:
         df_filtered_drill = df_filtered_drill[
             df_filtered_drill[phase_col] == selected_phase
         ]
-
       if selected_sub_status != "Semua Status Rinci":
         if target_status_col and target_status_col in df_filtered_drill.columns:
           df_filtered_drill = df_filtered_drill[
@@ -642,7 +626,6 @@ if is_loaded:
               .str.lower()
               .str.contains(selected_sub_status.lower(), na=False)
           ]
-
       if search_ticket:
         mask_search = False
         for col in df_filtered_drill.columns:
@@ -654,22 +637,17 @@ if is_loaded:
       st.info(f"Menampilkan **{len(df_filtered_drill)}** baris data.")
       st.dataframe(df_filtered_drill, use_container_width=True)
 
-      # --- EXPORT DATA KE EXCEL ---
       output_excel = io.BytesIO()
       with pd.ExcelWriter(output_excel, engine="openpyxl") as writer:
         df_filtered_drill.to_excel(
             writer, index=False, sheet_name="Filtered_Data"
         )
-      excel_data = output_excel.getvalue()
-
       st.download_button(
           label="📥 Export Data Terfilter (Excel)",
-          data=excel_data,
+          data=output_excel.getvalue(),
           file_name=f"Data_Garansi_Filtered_{datetime.now().strftime('%Y%m%d_%H%M')}.xlsx",
           mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-          help="Klik untuk men-download hasil filter data di atas ke format Excel",
       )
-
     else:
       st.warning("Sheet 'Claim' kosong atau tidak ditemukan.")
 
@@ -705,21 +683,14 @@ if is_loaded:
           "Status Pengiriman KSO / On hand MSS",
       ]
 
-      def get_col_ci(df, candidates):
-        col_map = {c.lower().strip(): c for c in df.columns}
-        for cand in candidates:
-          key = cand.lower().strip()
-          if key in col_map:
-            return col_map[key]
-        return None
-
       qty_col_manual = get_col_ci(df_manual_calc, ["Quantity", "Qty", "Jumlah"])
-      if qty_col_manual:
-        df_manual_calc["_qty_num"] = pd.to_numeric(
-            df_manual_calc[qty_col_manual], errors="coerce"
-        ).fillna(0)
-      else:
-        df_manual_calc["_qty_num"] = 1
+      df_manual_calc["_qty_num"] = (
+          pd.to_numeric(df_manual_calc[qty_col_manual], errors="coerce").fillna(
+              0
+          )
+          if qty_col_manual
+          else 1
+      )
 
       pbp_status_col_manual = get_col_ci(
           df_manual_calc, ["Perbaikan Assets Status", "Perbaikan Asset Status"]
@@ -735,47 +706,80 @@ if is_loaded:
           if c is not None
       ]
 
-      # --- METRIK SCOREBOARD ---
-      df_mss_need = df_manual_calc[
-          df_manual_calc["Status Pengiriman MSS"]
-          .astype(str)
-          .str.strip()
-          .eq("MSS Need Send")
-      ].copy()
+      mss_status_col = get_col_ci(
+          df_manual_calc, ["Status Pengiriman MSS", "Status MSS"]
+      )
+      mss_status_series = (
+          df_manual_calc[mss_status_col].astype(str).str.strip()
+          if mss_status_col
+          else pd.Series("", index=df_manual_calc.index)
+      )
+
+      df_mss_need = df_manual_calc[mss_status_series.eq("MSS Need Send")].copy()
       mss_need_send_cnt = len(df_mss_need)
       max_aging_mss_need = (
           df_mss_need["Aging_Created_Days"].max()
-          if not df_mss_need.empty
+          if (
+              not df_mss_need.empty
+              and "Aging_Created_Days" in df_mss_need.columns
+          )
           else 0
       )
-      if pd.isna(max_aging_mss_need):
-        max_aging_mss_need = 0
-
-      mss_status_series = (
-          df_manual_calc["Status Pengiriman MSS"].astype(str).str.strip()
-          if "Status Pengiriman MSS" in df_manual_calc.columns
-          else pd.Series("", index=df_manual_calc.index)
+      max_aging_mss_need = (
+          0 if pd.isna(max_aging_mss_need) else max_aging_mss_need
       )
+
       mask_mss_done = mss_status_series.eq("MSS Done Send") | (
           df_manual_calc["Date_MSS_dt"].notnull()
           if "Date_MSS_dt" in df_manual_calc.columns
           else False
       )
-
       df_mss_done = df_manual_calc[mask_mss_done].copy()
       mss_done_send_cnt = len(df_mss_done)
       qty_mss_to_kso = int(df_mss_done["_qty_num"].sum())
       max_aging_mss_done = (
-          df_mss_done["Aging_MSS_Days"].max() if not df_mss_done.empty else 0
+          df_mss_done["Aging_MSS_Days"].max()
+          if (not df_mss_done.empty and "Aging_MSS_Days" in df_mss_done.columns)
+          else 0
       )
-      if pd.isna(max_aging_mss_done):
-        max_aging_mss_done = 0
+      max_aging_mss_done = (
+          0 if pd.isna(max_aging_mss_done) else max_aging_mss_done
+      )
 
-      df_kso_done = df_manual_calc[
+      # Deteksi pengiriman KSO ke MSS (tanggal, status, atau resi KSO)
+      kso_status_col = get_col_ci(
+          df_manual_calc,
+          [
+              "Status Pengiriman KSO / On hand MSS",
+              "Status Pengiriman KSO",
+              "Status KSO",
+          ],
+      )
+      kso_resi_col = get_col_ci(
+          df_manual_calc, ["Resi Pengiriman KSO", "No Resi KSO", "AWB KSO"]
+      )
+      mask_kso_done = (
           df_manual_calc["Date_KSO_dt"].notnull()
-      ].copy()
-      total_kso_done = len(df_kso_done)
+          if "Date_KSO_dt" in df_manual_calc.columns
+          else pd.Series(False, index=df_manual_calc.index)
+      )
+      if kso_status_col:
+        kso_stat_str = df_manual_calc[kso_status_col].astype(str).str.strip()
+        mask_kso_done = mask_kso_done | kso_stat_str.str.contains(
+            "done|sent|dikirim|received|terima|on hand", case=False, na=False
+        )
+      if kso_resi_col:
+        kso_resi_str = df_manual_calc[kso_resi_col].astype(str).str.strip()
+        mask_kso_done = mask_kso_done | (
+            kso_resi_str.ne("")
+            & ~kso_resi_str.str.lower().isin(["nan", "none", "-", "n/a"])
+        )
 
+      df_kso_done = df_manual_calc[mask_kso_done].copy()
+      total_kso_done = len(df_kso_done)
+      qty_kso_to_mss = int(df_kso_done["_qty_num"].sum())
+
+      # Deteksi MSS sudah kirim tapi di-reject
       if status_cols_reject:
         mask_rejected = pd.Series(False, index=df_manual_calc.index)
         for sc in status_cols_reject:
@@ -791,7 +795,7 @@ if is_loaded:
       mss_sent_rejected_cnt = len(df_mss_sent_rejected)
       qty_mss_sent_rejected = int(df_mss_sent_rejected["_qty_num"].sum())
 
-      # --- METRIK SCOREBOARD (5 KOLOM, MSS DONE SEND PALING KIRI) ---
+      # --- SCOREBOARD (5 KOLOM, MSS DONE SEND PALING KIRI) ---
       mc1, mc2, mc3, mc4, mc5 = st.columns(5)
       with mc1:
         st.metric(
@@ -803,7 +807,6 @@ if is_loaded:
                 else "0 Hari"
             ),
             delta_color="inverse",
-            help="Total tiket/item berstatus MSS Done Send beserta Max Aging",
         )
       with mc2:
         st.metric(
@@ -827,6 +830,8 @@ if is_loaded:
         st.metric(
             label="🏢 KSO Done Send",
             value=int(total_kso_done),
+            delta=f"Qty: {qty_kso_to_mss}",
+            delta_color="off",
         )
       with mc5:
         st.metric(
@@ -834,12 +839,11 @@ if is_loaded:
             value=mss_sent_rejected_cnt,
             delta=f"Qty: {qty_mss_sent_rejected}",
             delta_color="inverse",
-            help="Sudah dikirim MSS namun status approval terkena Reject",
         )
 
       st.divider()
 
-      # --- BAR CHART VERTIKAL MATERIAL TERKIRIM DARI MSS KE KSO ---
+      # --- BAR CHART VERTIKAL MATERIAL TERKIRIM MSS -> KSO (TUNGGAL) ---
       st.markdown("### 📊 Material Terkirim dari MSS ke KSO (Quantity & Jenis)")
       if not df_mss_done.empty and "Material" in df_mss_done.columns:
         df_mat_sent = (
@@ -870,117 +874,11 @@ if is_loaded:
             margin=dict(t=45, b=80, l=20, r=20),
             height=440,
         )
-        st.plotly_chart(fig_mat_kso, use_container_width=True)
-
-        with st.expander("📋 Rincian Material Terkirim (MSS -> KSO)"):
-          st.dataframe(df_mat_sent, use_container_width=True, hide_index=True)
-      else:
-        st.info("Belum ada data material terkirim MSS ke KSO untuk dibuatkan chart.")
-
-      if not df_mss_sent_rejected.empty:
-        with st.expander(
-            f"⚠️ Detail Item Sudah Dikirim MSS tapi di-Reject ({mss_sent_rejected_cnt})"
-        ):
-          cols_rej = [
-              c
-              for c in exact_columns + status_cols_reject
-              if c in df_mss_sent_rejected.columns
-          ]
-          st.dataframe(
-              df_mss_sent_rejected[list(dict.fromkeys(cols_rej))],
-              use_container_width=True,
-              hide_index=True,
-          )
-      st.divider()
-
-      # --- BAR CHART VERTIKAL MATERIAL TERKIRIM DARI MSS KE KSO ---
-      st.markdown("### 📊 Material Terkirim dari MSS ke KSO (Quantity & Jenis)")
-      if not df_mss_done.empty and "Material" in df_mss_done.columns:
-        df_mat_sent = (
-            df_mss_done.groupby(
-                df_mss_done["Material"].astype(str).str.strip(), as_index=False
-            )
-            .agg(
-                Total_Qty=("_qty_num", "sum"),
-                Jumlah_Item=("Material", "count"),
-            )
-            .sort_values("Total_Qty", ascending=False)
+        st.plotly_chart(
+            fig_mat_kso,
+            use_container_width=True,
+            key="chart_mat_mss_to_kso_final",
         )
-
-        fig_mat_kso = px.bar(
-            df_mat_sent,
-            x="Material",
-            y="Total_Qty",
-            text="Total_Qty",
-            hover_data=["Jumlah_Item"],
-            title="<b>Total Qty Material Terkirim (MSS -> KSO)</b>",
-            color="Total_Qty",
-            color_continuous_scale="Tealgrn",
-        )
-        fig_mat_kso.update_traces(textposition="outside")
-        fig_mat_kso.update_layout(
-            template="plotly_white",
-            xaxis=dict(tickangle=-30),
-            margin=dict(t=45, b=80, l=20, r=20),
-            height=440,
-        )
-        st.plotly_chart(fig_mat_kso, use_container_width=True)
-
-        with st.expander("📋 Rincian Material Terkirim (MSS -> KSO)"):
-          st.dataframe(df_mat_sent, use_container_width=True, hide_index=True)
-      else:
-        st.info("Belum ada data material terkirim MSS ke KSO untuk dibuatkan chart.")
-
-      if not df_mss_sent_rejected.empty:
-        with st.expander(
-            f"⚠️ Detail Item Sudah Dikirim MSS tapi di-Reject ({mss_sent_rejected_cnt})"
-        ):
-          cols_rej = [
-              c
-              for c in exact_columns + status_cols_reject
-              if c in df_mss_sent_rejected.columns
-          ]
-          st.dataframe(
-              df_mss_sent_rejected[list(dict.fromkeys(cols_rej))],
-              use_container_width=True,
-              hide_index=True,
-          )
-      st.divider()
-
-      # --- BAR CHART MATERIAL TERKIRIM DARI MSS KE KSO ---
-      st.markdown("### 📊 Material Terkirim dari MSS ke KSO (Quantity & Jenis)")
-      if not df_mss_done.empty and "Material" in df_mss_done.columns:
-        df_mat_sent = (
-            df_mss_done.groupby(
-                df_mss_done["Material"].astype(str).str.strip(), as_index=False
-            )
-            .agg(
-                Total_Qty=("_qty_num", "sum"),
-                Jumlah_Item=("Material", "count"),
-            )
-            .sort_values("Total_Qty", ascending=False)
-        )
-        df_mat_sent.rename(columns={"Material": "Material"}, inplace=True)
-
-        fig_mat_kso = px.bar(
-            df_mat_sent,
-            x="Total_Qty",
-            y="Material",
-            orientation="h",
-            text="Total_Qty",
-            hover_data=["Jumlah_Item"],
-            title="<b>Total Qty Material Terkirim (MSS -> KSO)</b>",
-            color="Total_Qty",
-            color_continuous_scale="Tealgrn",
-        )
-        fig_mat_kso.update_traces(textposition="outside")
-        fig_mat_kso.update_layout(
-            template="plotly_white",
-            yaxis=dict(autorange="reversed"),
-            margin=dict(t=45, b=20, l=20, r=20),
-            height=max(320, 32 * len(df_mat_sent.head(15))),
-        )
-        st.plotly_chart(fig_mat_kso, use_container_width=True)
 
         with st.expander("📋 Rincian Material Terkirim (MSS -> KSO)"):
           st.dataframe(df_mat_sent, use_container_width=True, hide_index=True)
@@ -1045,135 +943,150 @@ if is_loaded:
                           "backgroundColor": "#1E293B",
                       },
                   },
-              )
+              ),
+              key="map_pengiriman_manual_final",
           )
           st.divider()
 
-      exact_columns = [
-          "Pre Approval Cert#",
-          "Site Id",
-          "Sitename",
-          "Provinsi",
-          "Kota/Kab",
-          "Material",
-          "Quantity",
-          "Current Phase",
-          "Pre Approval Status",
-          "Request Status",
-          "Perbaikan Assets Status",
-          "MSS Need Send?",
-          "KSO Need Send?",
-          "Date Pengiriman MSS",
-          "Status Pengiriman MSS",
-          "Resi Pengiriman",
-          "Date Pengiriman KSO",
-          "Status Pengiriman KSO / On hand MSS",
-      ]
-
-      def get_unique_valid_cols(df, base_cols, aging_col_name):
-        available = [c for c in base_cols if c in df.columns]
-        if aging_col_name in df.columns and aging_col_name not in available:
-          available.append(aging_col_name)
-        return list(dict.fromkeys(available))
-
+      # --- DETAIL TABEL PENGIRIMAN MSS ---
       st.markdown("### 📦 Detail Tabel Pengiriman MSS & Status Approval")
-
-      df_mss_summary = df_manual_calc[
-          df_manual_calc["Status Pengiriman MSS"]
-          .astype(str)
-          .str.strip()
-          .isin(["MSS Need Send", "MSS Done Send"])
-      ].copy()
+      df_mss_summary = (
+          df_manual_calc[
+              mss_status_series.isin(["MSS Need Send", "MSS Done Send"])
+          ].copy()
+          if mss_status_col
+          else pd.DataFrame()
+      )
 
       if not df_mss_summary.empty:
-        df_mss_summary["Aging Days"] = np.where(
-            df_mss_summary["Status Pengiriman MSS"].str.strip()
-            == "MSS Need Send",
-            df_mss_summary["Aging_Created_Days"],
-            df_mss_summary["Aging_MSS_Days"],
+        aging_created = (
+            df_mss_summary["Aging_Created_Days"]
+            if "Aging_Created_Days" in df_mss_summary.columns
+            else 0
+        )
+        aging_mss = (
+            df_mss_summary["Aging_MSS_Days"]
+            if "Aging_MSS_Days" in df_mss_summary.columns
+            else 0
         )
         df_mss_summary["Aging Days"] = (
-            df_mss_summary["Aging Days"].fillna(0).astype(int)
+            pd.to_numeric(
+                np.where(
+                    df_mss_summary[mss_status_col].astype(str).str.strip()
+                    == "MSS Need Send",
+                    aging_created,
+                    aging_mss,
+                ),
+                errors="coerce",
+            )
+            .fillna(0)
+            .astype(int)
         )
 
-        available_mss_statuses = (
-            df_mss_summary["Status Pengiriman MSS"]
-            .astype(str)
-            .str.strip()
-            .unique()
-            .tolist()
+        available_mss_statuses = sorted(
+            df_mss_summary[mss_status_col].astype(str).str.strip().unique()
         )
         selected_mss_status = st.selectbox(
             "🔍 Filter Status Pengiriman MSS:",
             options=["Semua Status"] + available_mss_statuses,
             index=0,
+            key="filter_status_mss_final",
         )
-
-        if selected_mss_status != "Semua Status":
-          df_mss_filtered = df_mss_summary[
-              df_mss_summary["Status Pengiriman MSS"].str.strip()
-              == selected_mss_status
-          ]
-        else:
-          df_mss_filtered = df_mss_summary.copy()
-
+        df_mss_filtered = (
+            df_mss_summary[
+                df_mss_summary[mss_status_col].astype(str).str.strip()
+                == selected_mss_status
+            ]
+            if selected_mss_status != "Semua Status"
+            else df_mss_summary.copy()
+        )
         df_mss_summary_sorted = df_mss_filtered.sort_values(
-            by=["Status Pengiriman MSS", "Aging Days"], ascending=[False, False]
+            by=[mss_status_col, "Aging Days"], ascending=[False, False]
         )
-
         cols_mss = get_unique_valid_cols(
             df_mss_summary_sorted, exact_columns, "Aging Days"
         )
-        df_display_mss = df_mss_summary_sorted[cols_mss].copy()
-
-        def highlight_aging(val):
-          try:
-            val_int = int(val)
-            if val_int > 30:
-              return (
-                  "background-color: #FFC7CE; color: #9C0006; font-weight: bold"
-              )
-            elif 15 <= val_int <= 30:
-              return "background-color: #FFEB9C; color: #9C6500;"
-            else:
-              return "background-color: #C6EFCE; color: #006100;"
-          except:
-            return ""
-
-        styled_mss_df = df_display_mss.style.map(
-            highlight_aging,
-            subset=(
-                ["Aging Days"] if "Aging Days" in df_display_mss.columns else []
-            ),
-        ).format({"Aging Days": "{:.0f}"})
-
+        styled_mss_df = (
+            df_mss_summary_sorted[cols_mss]
+            .style.map(
+                highlight_aging,
+                subset=(
+                    ["Aging Days"]
+                    if "Aging Days" in df_mss_summary_sorted[cols_mss].columns
+                    else []
+                ),
+            )
+            .format({"Aging Days": "{:.0f}"})
+        )
         st.dataframe(styled_mss_df, use_container_width=True, hide_index=True)
       else:
         st.info("Tidak ada data pengiriman MSS.")
 
       st.divider()
 
-      st.markdown("### 🚛 Detail Barang Pengganti dari KSO")
+      # --- DETAIL TABEL PENGIRIMAN KSO KE MSS ---
+      st.markdown("### 🚛 Detail Pengiriman KSO ke MSS (Barang Pengganti)")
       if not df_kso_done.empty:
-        df_kso_done = df_kso_done.sort_values(
-            by=["Aging_KSO_Days"], ascending=False
+        df_kso_display = df_kso_done.copy()
+        aging_kso_src = (
+            df_kso_display["Aging_KSO_Days"]
+            if "Aging_KSO_Days" in df_kso_display.columns
+            else df_kso_display.get("Aging_Created_Days", 0)
         )
-        df_kso_done = df_kso_done.rename(
-            columns={"Aging_KSO_Days": "Aging Days"}
-        )
-        df_kso_done["Aging Days"] = (
-            df_kso_done["Aging Days"].fillna(0).astype(int)
+        df_kso_display["Aging Days"] = (
+            pd.to_numeric(aging_kso_src, errors="coerce").fillna(0).astype(int)
         )
 
-        cols_kso = get_unique_valid_cols(
-            df_kso_done, exact_columns, "Aging Days"
+        if kso_status_col:
+          kso_opts = sorted(
+              df_kso_display[kso_status_col].dropna().astype(str).str.strip()
+          )
+          selected_kso_status = st.selectbox(
+              "🔍 Filter Status Pengiriman KSO:",
+              options=["Semua Status KSO"] + kso_opts,
+              index=0,
+              key="filter_status_kso_final",
+          )
+          if selected_kso_status != "Semua Status KSO":
+            df_kso_display = df_kso_display[
+                df_kso_display[kso_status_col].astype(str).str.strip()
+                == selected_kso_status
+            ]
+
+        df_kso_display = df_kso_display.sort_values(
+            by=["Aging Days"], ascending=False
         )
-        st.dataframe(
-            df_kso_done[cols_kso], use_container_width=True, hide_index=True
+        cols_kso = get_unique_valid_cols(
+            df_kso_display, exact_columns, "Aging Days"
+        )
+        styled_kso_df = (
+            df_kso_display[cols_kso]
+            .style.map(
+                highlight_aging,
+                subset=(
+                    ["Aging Days"]
+                    if "Aging Days" in df_kso_display[cols_kso].columns
+                    else []
+                ),
+            )
+            .format({"Aging Days": "{:.0f}"})
+        )
+        st.dataframe(styled_kso_df, use_container_width=True, hide_index=True)
+
+        buf_kso = io.BytesIO()
+        with pd.ExcelWriter(buf_kso, engine="openpyxl") as writer:
+          df_kso_display[cols_kso].to_excel(
+              writer, index=False, sheet_name="KSO_to_MSS"
+          )
+        st.download_button(
+            label="📥 Export Detail Pengiriman KSO ke MSS (Excel)",
+            data=buf_kso.getvalue(),
+            file_name=f"Pengiriman_KSO_to_MSS_{datetime.now().strftime('%Y%m%d_%H%M')}.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            key="dl_kso_to_mss_final",
         )
       else:
         st.info("Belum ada barang pengganti yang dikirim oleh KSO.")
-
     else:
       st.warning("Sheet 'Manual' kosong atau tidak ditemukan.")
 
@@ -1203,20 +1116,19 @@ if is_loaded:
           .eq("MSS Done Send")
           .sum()
       )
-      kso_done_cnt = df_manual["Date_KSO_dt"].notnull().sum()
+      kso_done_cnt = (
+          df_manual["Date_KSO_dt"].notnull().sum()
+          if "Date_KSO_dt" in df_manual.columns
+          else 0
+      )
 
       ex1, ex2, ex3, ex4 = st.columns(4)
       ex1.metric("📦 Total Item Dimonitor", f"{total_manual} Item")
-      ex2.metric(
-          "🚨 MSS Need Send (Pending)",
-          f"{mss_need_cnt} Item",
-          help="Material yang masih menunggu dikirim oleh MSS",
-      )
+      ex2.metric("🚨 MSS Need Send (Pending)", f"{mss_need_cnt} Item")
       ex3.metric("✅ MSS Done Send", f"{mss_done_cnt} Item")
       ex4.metric("🏢 KSO Done Send", f"{kso_done_cnt} Item")
 
       st.divider()
-
       col_e1, col_e2 = st.columns(2)
 
       with col_e1:
@@ -1225,7 +1137,6 @@ if is_loaded:
             df_manual["Status Pengiriman MSS"].value_counts().reset_index()
         )
         mss_status_counts.columns = ["Status MSS", "Jumlah"]
-
         fig_pie_mss = px.pie(
             mss_status_counts,
             names="Status MSS",
@@ -1235,14 +1146,15 @@ if is_loaded:
         )
         fig_pie_mss.update_traces(textinfo="percent+label")
         fig_pie_mss.update_layout(margin=dict(t=20, b=20, l=10, r=10), height=380)
-        st.plotly_chart(fig_pie_mss, use_container_width=True)
+        st.plotly_chart(
+            fig_pie_mss, use_container_width=True, key="pie_mss_exec"
+        )
 
       with col_e2:
         st.markdown("##### 🏗️ Top 5 Material dengan Aktivitas Terbanyak")
         if "Material" in df_manual.columns:
           mat_top = df_manual["Material"].value_counts().head(5).reset_index()
           mat_top.columns = ["Material", "Jumlah"]
-
           fig_mat_bar = px.bar(
               mat_top,
               x="Jumlah",
@@ -1258,10 +1170,11 @@ if is_loaded:
               margin=dict(t=20, b=20, l=10, r=10),
               height=380,
           )
-          st.plotly_chart(fig_mat_bar, use_container_width=True)
+          st.plotly_chart(
+              fig_mat_bar, use_container_width=True, key="bar_mat_exec"
+          )
         else:
           st.info("Data material tidak tersedia.")
-
     else:
       st.warning("Sheet 'Manual' kosong.")
 
