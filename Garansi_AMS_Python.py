@@ -718,7 +718,100 @@ if is_loaded:
       ].copy()
       total_kso_done = len(df_kso_done)
 
-      mc1, mc2, mc3 = st.columns(3)
+      # --- HELPER AMAN UNTUK KOLOM STATUS ---
+      def get_col_ci(df, candidates):
+        col_map = {c.lower().strip(): c for c in df.columns}
+        for cand in candidates:
+          key = cand.lower().strip()
+          if key in col_map:
+            return col_map[key]
+        return None
+
+      qty_col_manual = get_col_ci(df_manual_calc, ["Quantity", "Qty", "Jumlah"])
+      if qty_col_manual:
+        df_manual_calc["_qty_num"] = pd.to_numeric(
+            df_manual_calc[qty_col_manual], errors="coerce"
+        ).fillna(0)
+      else:
+        df_manual_calc["_qty_num"] = 1
+
+      phase_col_manual = get_col_ci(
+          df_manual_calc, ["Current Phase", "Phase"]
+      )
+      pbp_status_col_manual = get_col_ci(
+          df_manual_calc, ["Perbaikan Assets Status", "Perbaikan Asset Status"]
+      )
+      status_cols_reject = [
+          c
+          for c in [
+              get_col_ci(df_manual_calc, ["Pre Approval Status"]),
+              get_col_ci(df_manual_calc, ["Request Status"]),
+              pbp_status_col_manual,
+              get_col_ci(df_manual_calc, ["Overall Status"]),
+          ]
+          if c is not None
+      ]
+
+      # Mask pengiriman MSS
+      mss_status_series = (
+          df_manual_calc["Status Pengiriman MSS"].astype(str).str.strip()
+          if "Status Pengiriman MSS" in df_manual_calc.columns
+          else pd.Series("", index=df_manual_calc.index)
+      )
+      mask_mss_done = mss_status_series.eq("MSS Done Send") | (
+          df_manual_calc["Date_MSS_dt"].notnull()
+          if "Date_MSS_dt" in df_manual_calc.columns
+          else False
+      )
+
+      df_mss_done = df_manual_calc[mask_mss_done].copy()
+      mss_done_send_cnt = len(df_mss_done)
+      qty_mss_to_kso = int(df_mss_done["_qty_num"].sum())
+      max_aging_mss_done = (
+          df_mss_done["Aging_MSS_Days"].max() if not df_mss_done.empty else 0
+      )
+      if pd.isna(max_aging_mss_done):
+        max_aging_mss_done = 0
+
+      # Mask Perbaikan Asset
+      mask_pbp = pd.Series(False, index=df_manual_calc.index)
+      if phase_col_manual:
+        mask_pbp = (
+            mask_pbp
+            | df_manual_calc[phase_col_manual]
+            .astype(str)
+            .str.strip()
+            .str.upper()
+            .eq("PERBAIKAN_ASSET")
+        )
+      if pbp_status_col_manual:
+        pbp_val = (
+            df_manual_calc[pbp_status_col_manual].astype(str).str.strip()
+        )
+        mask_pbp = mask_pbp | (
+            pbp_val.ne("")
+            & ~pbp_val.str.lower().isin(["nan", "none", "-", "n/a"])
+        )
+      perbaikan_asset_cnt = int(mask_pbp.sum())
+
+      # Mask sudah dikirim MSS tapi di-reject
+      if status_cols_reject:
+        mask_rejected = pd.Series(False, index=df_manual_calc.index)
+        for sc in status_cols_reject:
+          mask_rejected = mask_rejected | (
+              df_manual_calc[sc]
+              .astype(str)
+              .str.contains("reject", case=False, na=False)
+          )
+      else:
+        mask_rejected = pd.Series(False, index=df_manual_calc.index)
+
+      df_mss_sent_rejected = df_manual_calc[mask_mss_done & mask_rejected].copy()
+      mss_sent_rejected_cnt = len(df_mss_sent_rejected)
+      qty_mss_sent_rejected = int(df_mss_sent_rejected["_qty_num"].sum())
+
+      # --- METRIK SCOREBOARD (5 KOLOM) ---
+      mc1, mc2, mc3, mc4, mc5 = st.columns(5)
       with mc1:
         st.metric(
             label="🚨 MSS Need Send",
@@ -729,27 +822,91 @@ if is_loaded:
                 else "0 Hari"
             ),
             delta_color="inverse",
-            help="Total material berstatus MSS Need Send beserta Max Aging",
         )
       with mc2:
         st.metric(
-            label="✅ MSS Done Send",
-            value=int(mss_done_send_cnt),
-            delta=(
-                f"Max Aging: {int(max_aging_mss_done)} Hari"
-                if max_aging_mss_done > 0
-                else "0 Hari"
-            ),
-            delta_color="inverse",
-            help="Total material berstatus MSS Done Send beserta Max Aging",
+            label="📦 Qty MSS -> KSO",
+            value=qty_mss_to_kso,
+            delta=f"{mss_done_send_cnt} Item | Max {int(max_aging_mss_done)}d",
+            delta_color="off",
         )
       with mc3:
         st.metric(
             label="🏢 KSO Done Send",
             value=int(total_kso_done),
-            help="Total barang pengganti yang sudah dikirim oleh KSO",
+        )
+      with mc4:
+        st.metric(
+            label="🛠️ Perbaikan Asset",
+            value=perbaikan_asset_cnt,
+            help="Routing approval pada fase/status Perbaikan Asset",
+        )
+      with mc5:
+        st.metric(
+            label="❌ MSS Sent & Rejected",
+            value=mss_sent_rejected_cnt,
+            delta=f"Qty: {qty_mss_sent_rejected}",
+            delta_color="inverse",
+            help="Sudah dikirim MSS namun status approval terkena Reject",
         )
 
+      st.divider()
+
+      # --- BAR CHART MATERIAL TERKIRIM DARI MSS KE KSO ---
+      st.markdown("### 📊 Material Terkirim dari MSS ke KSO (Quantity & Jenis)")
+      if not df_mss_done.empty and "Material" in df_mss_done.columns:
+        df_mat_sent = (
+            df_mss_done.groupby(
+                df_mss_done["Material"].astype(str).str.strip(), as_index=False
+            )
+            .agg(
+                Total_Qty=("_qty_num", "sum"),
+                Jumlah_Item=("Material", "count"),
+            )
+            .sort_values("Total_Qty", ascending=False)
+        )
+        df_mat_sent.rename(columns={"Material": "Material"}, inplace=True)
+
+        fig_mat_kso = px.bar(
+            df_mat_sent,
+            x="Total_Qty",
+            y="Material",
+            orientation="h",
+            text="Total_Qty",
+            hover_data=["Jumlah_Item"],
+            title="<b>Total Qty Material Terkirim (MSS -> KSO)</b>",
+            color="Total_Qty",
+            color_continuous_scale="Tealgrn",
+        )
+        fig_mat_kso.update_traces(textposition="outside")
+        fig_mat_kso.update_layout(
+            template="plotly_white",
+            yaxis=dict(autorange="reversed"),
+            margin=dict(t=45, b=20, l=20, r=20),
+            height=max(320, 32 * len(df_mat_sent.head(15))),
+        )
+        st.plotly_chart(fig_mat_kso, use_container_width=True)
+
+        with st.expander("📋 Rincian Material Terkirim (MSS -> KSO)"):
+          st.dataframe(df_mat_sent, use_container_width=True, hide_index=True)
+      else:
+        st.info("Belum ada data material terkirim MSS ke KSO untuk dibuatkan chart.")
+
+      if not df_mss_sent_rejected.empty:
+        with st.expander(
+            f"⚠️ Detail Item Sudah Dikirim MSS tapi di-Reject ({mss_sent_rejected_cnt})"
+        ):
+          cols_rej = [
+              c
+              for c in exact_columns + status_cols_reject
+              if c in df_mss_sent_rejected.columns
+          ]
+          st.dataframe(
+              df_mss_sent_rejected[list(dict.fromkeys(cols_rej))],
+              use_container_width=True,
+              hide_index=True,
+          )
+          
       st.divider()
 
       # --- PETA SEBARAN LOKASI ---
