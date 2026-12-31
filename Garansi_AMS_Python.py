@@ -1,10 +1,10 @@
 import io
+from datetime import datetime
 import numpy as np
 import pandas as pd
 import plotly.express as px
 import pydeck as pdk
 import streamlit as st
-from datetime import datetime
 
 # Konfigurasi Halaman Streamlit
 st.set_page_config(
@@ -47,6 +47,21 @@ st.markdown(
         font-weight: 700;
         color: #0F172A;
     }
+
+    /* Variasi lebih ringkas untuk scoreboard remarks kecil */
+    .remarks-scoreboard div[data-testid="stMetric"] {
+        min-height: 92px;
+        padding: 11px 14px;
+        border-radius: 10px;
+        background-color: #F8FAFC;
+        border-color: #CBD5E1;
+    }
+    .remarks-scoreboard div[data-testid="stMetricLabel"] {
+        font-size: 0.80rem;
+    }
+    .remarks-scoreboard div[data-testid="stMetricValue"] {
+        font-size: 1.45rem;
+    }
     </style>
     """,
     unsafe_allow_html=True,
@@ -85,7 +100,7 @@ def load_data_from_path(file_path):
     )
 
     return df_claim, df_manual, df_engpar, True
-  except Exception as e:
+  except Exception:
     return pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), False
 
 
@@ -744,10 +759,11 @@ if is_loaded:
           "Resi Pengiriman",
           "Date Pengiriman KSO",
           "Status Pengiriman KSO / On hand MSS",
+          "Remarks Proses Pengiriman",
       ]
 
       def get_col_ci(df, candidates):
-        col_map = {c.lower().strip(): c for c in df.columns}
+        col_map = {str(c).lower().strip(): c for c in df.columns}
         for cand in candidates:
           key = cand.lower().strip()
           if key in col_map:
@@ -832,7 +848,7 @@ if is_loaded:
       mss_sent_rejected_cnt = len(df_mss_sent_rejected)
       qty_mss_sent_rejected = int(df_mss_sent_rejected["_qty_num"].sum())
 
-      # --- METRIK SCOREBOARD (5 KOLOM, MSS DONE SEND PALING KIRI) ---
+      # --- METRIK SCOREBOARD UTAMA (5 KOLOM) ---
       mc1, mc2, mc3, mc4, mc5 = st.columns(5)
       with mc1:
         st.metric(
@@ -862,7 +878,6 @@ if is_loaded:
             label="📦 Qty MSS -> KSO",
             value=qty_mss_to_kso,
         )
-
       with mc4:
         st.metric(
             label="🏢 KSO Done Send",
@@ -877,10 +892,90 @@ if is_loaded:
             help="Sudah dikirim MSS namun status approval terkena Reject",
         )
 
+      # --- SCOREBOARD KECIL: REMARKS PROSES PENGIRIMAN ---
+      remarks_col = get_col_ci(
+          df_manual_calc,
+          [
+              "Remarks Proses Pengiriman",
+              "Remark Proses Pengiriman",
+              "Remarks Pengiriman MSS",
+          ],
+      )
+      if remarks_col:
+        rem_norm = (
+            df_manual_calc[remarks_col]
+            .fillna("")
+            .astype(str)
+            .str.strip()
+        )
+        rem_upper = rem_norm.str.upper()
+
+        mask_kso_to_mss = rem_upper.str.contains(
+            r"KSO.*(MSS|REGIONAL)", regex=True, na=False
+        )
+        mask_to_wh_mss = (
+            ~mask_kso_to_mss
+            & rem_upper.str.contains(r"MSS|JKT|JAKARTA", regex=True, na=False)
+        )
+        mask_to_wh_kso = (
+            ~mask_kso_to_mss
+            & ~mask_to_wh_mss
+            & rem_upper.str.contains(r"KSO", regex=True, na=False)
+        )
+        mask_rem_empty = (
+            ~mask_kso_to_mss & ~mask_to_wh_mss & ~mask_to_wh_kso
+        )
+      else:
+        mask_to_wh_mss = pd.Series(False, index=df_manual_calc.index)
+        mask_to_wh_kso = pd.Series(False, index=df_manual_calc.index)
+        mask_kso_to_mss = pd.Series(False, index=df_manual_calc.index)
+        mask_rem_empty = pd.Series(True, index=df_manual_calc.index)
+
+      cnt_to_wh_mss = int(mask_to_wh_mss.sum())
+      qty_to_wh_mss = int(df_manual_calc.loc[mask_to_wh_mss, "_qty_num"].sum())
+
+      cnt_to_wh_kso = int(mask_to_wh_kso.sum())
+      qty_to_wh_kso = int(df_manual_calc.loc[mask_to_wh_kso, "_qty_num"].sum())
+
+      cnt_kso_to_mss = int(mask_kso_to_mss.sum())
+      qty_kso_to_mss = int(df_manual_calc.loc[mask_kso_to_mss, "_qty_num"].sum())
+
+      cnt_rem_empty = int(mask_rem_empty.sum())
+
+      st.markdown("<div style='height: 8px;'></div>", unsafe_allow_html=True)
+      st.markdown('<div class="remarks-scoreboard">', unsafe_allow_html=True)
+      rk1, rk2, rk3, rk4 = st.columns(4)
+      with rk1:
+        st.metric(
+            label="🏭 Ke WH MSS",
+            value=cnt_to_wh_mss,
+            delta=f"Qty: {qty_to_wh_mss}",
+            delta_color="off",
+        )
+      with rk2:
+        st.metric(
+            label="📦 Ke WH KSO",
+            value=cnt_to_wh_kso,
+            delta=f"Qty: {qty_to_wh_kso}",
+            delta_color="off",
+        )
+      with rk3:
+        st.metric(
+            label="↩️ KSO to WH Regional MSS",
+            value=cnt_kso_to_mss,
+            delta=f"Qty: {qty_kso_to_mss}",
+            delta_color="off",
+        )
+      with rk4:
+        st.metric(
+            label="▫️ Tanpa Remarks",
+            value=cnt_rem_empty,
+        )
+      st.markdown("</div>", unsafe_allow_html=True)
+
       st.divider()
 
-      
-# --- DOUGHNUT CHART STATUS SCOREBOARD + BAR CHART MATERIAL (SEJAJAR) ---
+      # --- DOUGHNUT CHART STATUS SCOREBOARD + BAR CHART MATERIAL (SEJAJAR) ---
       st.markdown("### 📊 Ringkasan Status Pengiriman & Material Terkirim")
       col_v1, col_v2 = st.columns([1, 1.65], gap="large")
 
