@@ -48,19 +48,86 @@ st.markdown(
         color: #0F172A;
     }
 
-    /* Variasi lebih ringkas untuk scoreboard remarks kecil */
-    .remarks-scoreboard div[data-testid="stMetric"] {
-        min-height: 92px;
-        padding: 11px 14px;
+    /* Org-chart connector untuk breakdown Remarks Proses Pengiriman */
+    .org-wrap {
+        margin-top: 6px;
+        margin-bottom: 12px;
+        overflow-x: auto;
+    }
+    .org-grid {
+        display: grid;
+        grid-template-columns: repeat(5, minmax(160px, 1fr));
+        gap: 14px;
+        align-items: start;
+    }
+    .org-branch {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+    }
+    .org-drop {
+        width: 2px;
+        height: 18px;
+        background: #94A3B8;
+    }
+    .org-children-wrap {
+        position: relative;
+        width: 100%;
+        padding-top: 14px;
+        display: flex;
+        gap: 10px;
+        justify-content: center;
+    }
+    .org-children-wrap.two::before {
+        content: "";
+        position: absolute;
+        top: 0;
+        left: 25%;
+        right: 25%;
+        height: 2px;
+        background: #94A3B8;
+    }
+    .org-child {
+        position: relative;
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+    }
+    .org-children-wrap.two .org-child::before {
+        content: "";
+        position: absolute;
+        top: -14px;
+        left: 50%;
+        width: 2px;
+        height: 14px;
+        background: #94A3B8;
+    }
+    .org-node {
+        width: 100%;
+        background: #F8FAFC;
+        border: 1px solid #CBD5E1;
         border-radius: 10px;
-        background-color: #F8FAFC;
-        border-color: #CBD5E1;
+        padding: 10px 12px;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
     }
-    .remarks-scoreboard div[data-testid="stMetricLabel"] {
-        font-size: 0.80rem;
+    .org-node-title {
+        font-size: 0.76rem;
+        font-weight: 700;
+        color: #334155;
+        line-height: 1.25;
+        margin-bottom: 4px;
     }
-    .remarks-scoreboard div[data-testid="stMetricValue"] {
-        font-size: 1.45rem;
+    .org-node-val {
+        font-size: 1.35rem;
+        font-weight: 800;
+        color: #0F172A;
+        line-height: 1.15;
+    }
+    .org-node-sub {
+        font-size: 0.73rem;
+        color: #64748B;
+        margin-top: 3px;
     }
     </style>
     """,
@@ -100,7 +167,7 @@ def load_data_from_path(file_path):
     )
 
     return df_claim, df_manual, df_engpar, True
-  except Exception:
+  except Exception as e:
     return pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), False
 
 
@@ -848,7 +915,7 @@ if is_loaded:
       mss_sent_rejected_cnt = len(df_mss_sent_rejected)
       qty_mss_sent_rejected = int(df_mss_sent_rejected["_qty_num"].sum())
 
-      # --- METRIK SCOREBOARD UTAMA (5 KOLOM) ---
+      # --- METRIK SCOREBOARD (5 KOLOM, MSS DONE SEND PALING KIRI) ---
       mc1, mc2, mc3, mc4, mc5 = st.columns(5)
       with mc1:
         st.metric(
@@ -892,7 +959,7 @@ if is_loaded:
             help="Sudah dikirim MSS namun status approval terkena Reject",
         )
 
-      # --- SCOREBOARD KECIL: REMARKS PROSES PENGIRIMAN ---
+      # --- BREAKDOWN ORG-CHART REMARKS PROSES PENGIRIMAN ---
       remarks_col = get_col_ci(
           df_manual_calc,
           [
@@ -902,76 +969,73 @@ if is_loaded:
           ],
       )
       if remarks_col:
-        rem_norm = (
-            df_manual_calc[remarks_col]
-            .fillna("")
-            .astype(str)
-            .str.strip()
+        rem_lower = (
+            df_manual_calc[remarks_col].fillna("").astype(str).str.strip().str.lower()
         )
-        rem_upper = rem_norm.str.upper()
-
-        mask_kso_to_mss = rem_upper.str.contains(
-            r"KSO.*(MSS|REGIONAL)", regex=True, na=False
+        mask_kso_to_reg = rem_lower.str.contains(
+            r"kso\s*to\s*wh\s*regional\s*mss", regex=True, na=False
         )
-        mask_to_wh_mss = (
-            ~mask_kso_to_mss
-            & rem_upper.str.contains(r"MSS|JKT|JAKARTA", regex=True, na=False)
+        mask_reg_to_jkt = mask_mss_done & rem_lower.str.contains(
+            r"wh\s*regional\s*mss\s*to\s*wh\s*mss\s*jkt", regex=True, na=False
         )
-        mask_to_wh_kso = (
-            ~mask_kso_to_mss
-            & ~mask_to_wh_mss
-            & rem_upper.str.contains(r"KSO", regex=True, na=False)
+        mask_reg_to_kso = mask_mss_done & rem_lower.str.contains(
+            r"wh\s*regional\s*mss\s*to\s*kso", regex=True, na=False
         )
-        mask_rem_empty = (
-            ~mask_kso_to_mss & ~mask_to_wh_mss & ~mask_to_wh_kso
+        mask_kso_done_reg = (
+            df_manual_calc["Date_KSO_dt"].notnull() & mask_kso_to_reg
         )
+        kso_reg_mask_use = (
+            mask_kso_done_reg if mask_kso_done_reg.sum() > 0 else mask_kso_to_reg
+        )
+        kso_reg_cnt = int(kso_reg_mask_use.sum())
+        kso_reg_qty = int(df_manual_calc.loc[kso_reg_mask_use, "_qty_num"].sum())
       else:
-        mask_to_wh_mss = pd.Series(False, index=df_manual_calc.index)
-        mask_to_wh_kso = pd.Series(False, index=df_manual_calc.index)
-        mask_kso_to_mss = pd.Series(False, index=df_manual_calc.index)
-        mask_rem_empty = pd.Series(True, index=df_manual_calc.index)
+        mask_reg_to_jkt = pd.Series(False, index=df_manual_calc.index)
+        mask_reg_to_kso = pd.Series(False, index=df_manual_calc.index)
+        kso_reg_cnt, kso_reg_qty = 0, 0
 
-      cnt_to_wh_mss = int(mask_to_wh_mss.sum())
-      qty_to_wh_mss = int(df_manual_calc.loc[mask_to_wh_mss, "_qty_num"].sum())
+      reg_jkt_cnt = int(mask_reg_to_jkt.sum())
+      reg_jkt_qty = int(df_manual_calc.loc[mask_reg_to_jkt, "_qty_num"].sum())
+      reg_kso_cnt = int(mask_reg_to_kso.sum())
+      reg_kso_qty = int(df_manual_calc.loc[mask_reg_to_kso, "_qty_num"].sum())
 
-      cnt_to_wh_kso = int(mask_to_wh_kso.sum())
-      qty_to_wh_kso = int(df_manual_calc.loc[mask_to_wh_kso, "_qty_num"].sum())
-
-      cnt_kso_to_mss = int(mask_kso_to_mss.sum())
-      qty_kso_to_mss = int(df_manual_calc.loc[mask_kso_to_mss, "_qty_num"].sum())
-
-      cnt_rem_empty = int(mask_rem_empty.sum())
-
-      st.markdown("<div style='height: 8px;'></div>", unsafe_allow_html=True)
-      st.markdown('<div class="remarks-scoreboard">', unsafe_allow_html=True)
-      rk1, rk2, rk3, rk4 = st.columns(4)
-      with rk1:
-        st.metric(
-            label="🏭 Ke WH MSS",
-            value=cnt_to_wh_mss,
-            delta=f"Qty: {qty_to_wh_mss}",
-            delta_color="off",
-        )
-      with rk2:
-        st.metric(
-            label="📦 Ke WH KSO",
-            value=cnt_to_wh_kso,
-            delta=f"Qty: {qty_to_wh_kso}",
-            delta_color="off",
-        )
-      with rk3:
-        st.metric(
-            label="↩️ KSO to WH Regional MSS",
-            value=cnt_kso_to_mss,
-            delta=f"Qty: {qty_kso_to_mss}",
-            delta_color="off",
-        )
-      with rk4:
-        st.metric(
-            label="▫️ Tanpa Remarks",
-            value=cnt_rem_empty,
-        )
-      st.markdown("</div>", unsafe_allow_html=True)
+      org_html = f"""
+      <div class="org-wrap">
+        <div class="org-grid">
+          <div class="org-branch">
+            <div class="org-drop"></div>
+            <div class="org-children-wrap two">
+              <div class="org-child">
+                <div class="org-node">
+                  <div class="org-node-title">WH Regional MSS → WH MSS JKT</div>
+                  <div class="org-node-val">{reg_jkt_cnt}</div>
+                  <div class="org-node-sub">Qty: {reg_jkt_qty} (MSS Done)</div>
+                </div>
+              </div>
+              <div class="org-child">
+                <div class="org-node">
+                  <div class="org-node-title">WH Regional MSS → KSO</div>
+                  <div class="org-node-val">{reg_kso_cnt}</div>
+                  <div class="org-node-sub">Qty: {reg_kso_qty} (MSS Done)</div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div></div>
+          <div></div>
+          <div class="org-branch">
+            <div class="org-drop"></div>
+            <div class="org-node">
+              <div class="org-node-title">KSO to WH Regional MSS</div>
+              <div class="org-node-val">{kso_reg_cnt}</div>
+              <div class="org-node-sub">Qty: {kso_reg_qty} (KSO Done)</div>
+            </div>
+          </div>
+          <div></div>
+        </div>
+      </div>
+      """
+      st.markdown(org_html, unsafe_allow_html=True)
 
       st.divider()
 
